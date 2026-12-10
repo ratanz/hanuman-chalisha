@@ -9,12 +9,11 @@ export default function SmoothScroll({ children }: { children: React.ReactNode }
     if (typeof window === 'undefined') return;
 
     const lenis = new Lenis({
-      duration: 1.2,
-      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)), // smooth exponential easing
+      lerp: 0.118, // silky smooth inertia paired with elastic card springs
       orientation: 'vertical',
       gestureOrientation: 'vertical',
       smoothWheel: true,
-      wheelMultiplier: 1,
+      wheelMultiplier: 1.05,
       touchMultiplier: 1.5,
       infinite: false,
     });
@@ -28,8 +27,9 @@ export default function SmoothScroll({ children }: { children: React.ReactNode }
 
     animationFrameId = requestAnimationFrame(raf);
 
-    // Expose lenis instance globally for programmatic scrolling
+    // Expose lenis instance globally for programmatic scrolling and physics consumers
     (window as unknown as { __lenis?: Lenis }).__lenis = lenis;
+    window.dispatchEvent(new CustomEvent('lenis:ready', { detail: lenis }));
 
     return () => {
       cancelAnimationFrame(animationFrameId);

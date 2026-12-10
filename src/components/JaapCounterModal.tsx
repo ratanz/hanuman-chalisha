@@ -61,7 +61,10 @@ export default function JaapCounterModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xl animate-in fade-in duration-300">
+    <div
+      data-lenis-prevent
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xl animate-in fade-in duration-300"
+    >
       
       {/* Background glow */}
       <div className="absolute w-[450px] h-[450px] bg-amber-500/10 rounded-full blur-[100px] pointer-events-none" />

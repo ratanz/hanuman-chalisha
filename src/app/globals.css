@@ -81,6 +81,27 @@ body {
   border-color: rgba(255, 255, 255, 0.22);
 }
 
+/* Subtle press feedback without hover border highlight or size expansion */
+.chalisa-bubble-card {
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.chalisa-bubble-card.liquid-glass-elevated:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.chalisa-bubble-card:active {
+  transform: scale(0.992);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chalisa-bubble-card,
+  .chalisa-bubble-card:active {
+    transition: none;
+    transform: none;
+  }
+}
+
 /* Liquid Pill / Capsule */
 .liquid-pill {
   background: rgba(255, 255, 255, 0.06);
