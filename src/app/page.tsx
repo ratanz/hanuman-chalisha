@@ -5,6 +5,7 @@ import { OPENING_DOHAS, CHAUPAIS, CONCLUDING_DOHA } from '@/data/chalisaData';
 import LiquidNavbar from '@/components/LiquidNavbar';
 import JaapCounterModal from '@/components/JaapCounterModal';
 import { IMessageScrollFeed, IMessageBubble } from '@/components/IMessageScroll';
+import AmbientBackdrop from '@/components/AmbientBackdrop';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 const JAAP_STORAGE_KEY = 'hanuman_chalisa_jaap';
@@ -93,7 +94,8 @@ export default function Home() {
   };
 
   return (
-    <main className="relative min-h-screen bg-[#06070c] text-neutral-100 selection:bg-amber-500/30 selection:text-white overflow-x-hidden">
+    <main className="relative min-h-screen bg-[#05060b] text-neutral-100 selection:bg-amber-500/30 selection:text-white overflow-x-hidden">
+      <AmbientBackdrop />
 
       {/* Floating Translucent Minimal Navbar */}
       <LiquidNavbar

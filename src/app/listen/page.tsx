@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { AUDIO_FILE_PATH } from '@/data/chalisaData';
 import LiquidNavbar from '@/components/LiquidNavbar';
+import AmbientBackdrop from '@/components/AmbientBackdrop';
 
 export default function ListenPage() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -113,7 +114,8 @@ export default function ListenPage() {
   const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
   return (
-    <main className="relative min-h-screen bg-[#06070c] text-neutral-100 selection:bg-amber-500/30 selection:text-white flex flex-col justify-between overflow-hidden">
+    <main className="relative min-h-screen bg-[#05060b] text-neutral-100 selection:bg-amber-500/30 selection:text-white flex flex-col justify-between overflow-hidden">
+      <AmbientBackdrop intensified={isPlaying} />
       
       {/* High-Quality Native HTML5 Audio Element */}
       <audio

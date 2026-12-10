@@ -186,6 +186,90 @@ body {
   animation: fluidBlobTwo 26s infinite ease-in-out;
 }
 
+/* Layered Nocturnal Ambient Backdrop Animations */
+@keyframes ambientAuroraA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4vw, 3vh, 0) scale(1.08);
+  }
+}
+
+@keyframes ambientAuroraB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-4vw, -3vh, 0) scale(1.06);
+  }
+}
+
+@keyframes ambientAuroraC {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(3vw, -4vh, 0) scale(1.05);
+  }
+}
+
+@keyframes ambientMandalaSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ambientEmberDrift {
+  0% {
+    transform: translate3d(0, 12px, 0) scale(0.85);
+    opacity: 0.14;
+  }
+  45% {
+    transform: translate3d(6px, -10px, 0) scale(1.1);
+    opacity: 0.48;
+  }
+  100% {
+    transform: translate3d(-4px, -28px, 0) scale(0.9);
+    opacity: 0.12;
+  }
+}
+
+.ambient-aurora-a {
+  animation: ambientAuroraA 32s ease-in-out infinite;
+}
+
+.ambient-aurora-b {
+  animation: ambientAuroraB 38s ease-in-out infinite;
+}
+
+.ambient-aurora-c {
+  animation: ambientAuroraC 42s ease-in-out infinite;
+}
+
+.ambient-mandala-spin {
+  animation: ambientMandalaSpin 180s linear infinite;
+}
+
+.ambient-ember {
+  animation: ambientEmberDrift 20s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-blob-1,
+  .animate-blob-2,
+  .ambient-aurora-a,
+  .ambient-aurora-b,
+  .ambient-aurora-c,
+  .ambient-mandala-spin,
+  .ambient-ember {
+    animation: none;
+  }
+}
+
 /* Devanagari Typography helper */
 .devanagari-serif {
   font-family: 'Rozha One', 'Cinzel', 'Noto Serif Devanagari', 'Martel', serif;
