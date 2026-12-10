@@ -38,11 +38,11 @@ const IMessageScrollContext = createContext<IMessageScrollContextValue | null>(
 const SPRING_ZETA = 0.44;
 const BASE_STIFFNESS = 165;
 const STIFFNESS_SPREAD = 42;
-const VELOCITY_BOOST_GAIN = 0.28;
+const VELOCITY_BOOST_GAIN = 0.32;
 const VELOCITY_BOOST_REF = 1400;
-const IMPULSE_CLAMP = 64;
-const MAX_SCROLL_LAG = 41;
-const MAX_OVERSCROLL = 56;
+const IMPULSE_CLAMP = 68;
+const MAX_SCROLL_LAG = 46;
+const MAX_OVERSCROLL = 60;
 const OVERSCROLL_STIFFNESS = 185;
 const OVERSCROLL_DAMPING = 15.0;
 const SETTLE_EPSILON = 0.025;
@@ -295,8 +295,8 @@ export function IMessageScrollFeed({
         return;
       }
 
-      const baseR = isMobile ? 0.15 : 0.19;
-      const spreadR = isMobile ? 0.21 : 0.26;
+      const baseR = isMobile ? 0.165 : 0.205;
+      const spreadR = isMobile ? 0.23 : 0.28;
       const renderOffsets = new Float64Array(count);
       const renderScalesY = new Float64Array(count);
       const dirSign = Math.abs(dirFactor) > 0.08 ? Math.sign(dirFactor) : 0;
@@ -346,19 +346,19 @@ export function IMessageScrollFeed({
         if (dirSign !== 0) {
           const signedTension = rawLag * dirSign;
           if (signedTension > 0) {
-            targetScaleY += 0.016 * Math.min(1, signedTension / 34);
+            targetScaleY += 0.018 * Math.min(1, signedTension / 36);
           } else {
-            targetScaleY -= 0.012 * Math.min(1, -signedTension / 26);
+            targetScaleY -= 0.014 * Math.min(1, -signedTension / 28);
           }
         }
 
         // Add subtle gradient stretch when rubber-banding at top or bottom edge
         if (overscrollY > 0.01) {
           y += overscrollY * (1 + 0.16 * (1 - centerNorm));
-          targetScaleY += 0.015 * Math.min(1, overscrollY / MAX_OVERSCROLL);
+          targetScaleY += 0.016 * Math.min(1, overscrollY / MAX_OVERSCROLL);
         } else if (overscrollY < -0.01) {
           y += overscrollY * (1 + 0.16 * centerNorm);
-          targetScaleY += 0.015 * Math.min(1, -overscrollY / MAX_OVERSCROLL);
+          targetScaleY += 0.016 * Math.min(1, -overscrollY / MAX_OVERSCROLL);
         }
 
         b.scaleY = damp(b.scaleY, targetScaleY, 18, dt);
@@ -371,7 +371,7 @@ export function IMessageScrollFeed({
       }
 
       // Pairwise non-overlap compression guard outward from the focal bubble
-      const maxCompress = isMobile ? 7.5 : 11.0;
+      const maxCompress = isMobile ? 8.0 : 13.0;
       for (let i = anchorIdx + 1; i < count; i++) {
         if (renderOffsets[i] < renderOffsets[i - 1] - maxCompress) {
           renderOffsets[i] = renderOffsets[i - 1] - maxCompress;
