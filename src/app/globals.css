@@ -83,6 +83,8 @@ body {
 
 /* Subtle press feedback without hover border highlight or size expansion */
 .chalisa-bubble-card {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -91,14 +93,14 @@ body {
 }
 
 .chalisa-bubble-card:active {
-  transform: scale(0.992);
+  transform: translate3d(0, 0, 0) scale(0.992);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .chalisa-bubble-card,
   .chalisa-bubble-card:active {
     transition: none;
-    transform: none;
+    transform: translate3d(0, 0, 0);
   }
 }
 

@@ -45,9 +45,9 @@ const MAX_SCROLL_LAG = 46;
 const MAX_OVERSCROLL = 60;
 const OVERSCROLL_STIFFNESS = 185;
 const OVERSCROLL_DAMPING = 15.0;
-const SETTLE_EPSILON = 0.025;
-const SCALE_SETTLE_EPSILON = 0.0005;
-const VEL_EPSILON = 0.3;
+const SETTLE_EPSILON = 0.015;
+const SCALE_SETTLE_EPSILON = 0.0002;
+const VEL_EPSILON = 0.25;
 
 function clamp(min: number, val: number, max: number): number {
   return Math.max(min, Math.min(val, max));
@@ -126,7 +126,7 @@ export function IMessageScrollFeed({
     needsMeasureRef.current = true;
 
     return () => {
-      node.el.style.transform = '';
+      node.el.style.transform = 'translate3d(0, 0, 0)';
       bubblesRef.current = bubblesRef.current.filter((b) => b.id !== node.id);
     };
   }, []);
@@ -157,7 +157,8 @@ export function IMessageScrollFeed({
         b.vel = 0;
         b.scaleY = 1;
         if (b.lastAppliedY !== 0 || b.lastAppliedSY !== 1) {
-          b.el.style.transform = '';
+          // Keep identity 3D transform so the GPU compositor layer is never torn down (prevents border flicker)
+          b.el.style.transform = 'translate3d(0, 0, 0)';
           b.lastAppliedY = 0;
           b.lastAppliedSY = 1;
         }
@@ -399,13 +400,13 @@ export function IMessageScrollFeed({
 
         if (roundedY === 0 && roundedSY === 1) {
           if (b.lastAppliedY !== 0 || b.lastAppliedSY !== 1) {
-            b.el.style.transform = '';
+            b.el.style.transform = 'translate3d(0, 0, 0)';
             b.lastAppliedY = 0;
             b.lastAppliedSY = 1;
           }
         } else if (
-          Math.abs(roundedY - b.lastAppliedY) > 0.01 ||
-          Math.abs(roundedSY - b.lastAppliedSY) > 0.0004
+          Math.abs(roundedY - b.lastAppliedY) > 0.005 ||
+          Math.abs(roundedSY - b.lastAppliedSY) > 0.0002
         ) {
           // Subtle volume-preserving horizontal counter-scale paired with vertical stretch
           const roundedSX = 1 - (roundedSY - 1) * 0.42;
@@ -625,7 +626,11 @@ export function IMessageBubble({
   }, [ctx]);
 
   return (
-    <div ref={elRef} className={className}>
+    <div
+      ref={elRef}
+      className={className}
+      style={{ transform: 'translate3d(0, 0, 0)', backfaceVisibility: 'hidden' }}
+    >
       {children}
     </div>
   );

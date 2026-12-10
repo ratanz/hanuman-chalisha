@@ -137,20 +137,6 @@ export default function ListenPage() {
         }}
       />
 
-      {/* Dynamic Ambient Glowing Liquid Orbs */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-        <div 
-          className={`absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[650px] sm:w-[850px] h-[650px] sm:h-[850px] rounded-full blur-[170px] transition-all duration-1000 ${
-            isPlaying ? 'bg-amber-500/18 scale-105 animate-blob-1' : 'bg-amber-500/10 scale-100'
-          }`} 
-        />
-        <div 
-          className={`absolute bottom-1/4 right-1/4 w-[450px] sm:w-[600px] h-[450px] sm:h-[600px] rounded-full blur-[160px] transition-all duration-1000 ${
-            isPlaying ? 'bg-orange-600/12 animate-blob-2' : 'bg-orange-600/06'
-          }`} 
-        />
-      </div>
-
       {/* Top Floating Navbar with Read Link */}
       <LiquidNavbar currentPage="listen" />
 

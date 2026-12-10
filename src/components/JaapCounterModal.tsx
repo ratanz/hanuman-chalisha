@@ -65,9 +65,6 @@ export default function JaapCounterModal({
       data-lenis-prevent
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xl animate-in fade-in duration-300"
     >
-      
-      {/* Background glow */}
-      <div className="absolute w-[450px] h-[450px] bg-amber-500/10 rounded-full blur-[100px] pointer-events-none" />
 
       {/* Modal Dialog */}
       <div className="relative w-full max-w-md p-6 sm:p-8 rounded-3xl liquid-glass border border-white/20 shadow-2xl flex flex-col items-center text-center">
