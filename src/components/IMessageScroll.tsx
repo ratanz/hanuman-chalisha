@@ -190,12 +190,16 @@ export function IMessageScrollFeed({
     };
 
     let prevScroll = readScrollY();
+    let filteredScroll = prevScroll;
     syncPrevScrollRef.current = () => {
       prevScroll = readScrollY();
+      filteredScroll = prevScroll;
     };
     let smoothVel = 0;
     let dirFactor = 0;
     let anchorNorm = 0.5;
+    let stableMobileVh = window.innerHeight || 800;
+    let lastContainerWidth = containerRef.current?.clientWidth ?? 0;
 
     // Rubber-band overscroll state (top & bottom edges)
     let rawOverscroll = 0;
@@ -217,6 +221,8 @@ export function IMessageScrollFeed({
       isPullingOverscroll = false;
       smoothVel = 0;
       dirFactor = 0;
+      filteredScroll = readScrollY();
+      prevScroll = filteredScroll;
       clearAllTransforms();
     };
 
@@ -230,19 +236,37 @@ export function IMessageScrollFeed({
 
       if (needsMeasureRef.current) {
         measureBubbles();
+        lastContainerWidth = containerRef.current?.clientWidth ?? lastContainerWidth;
       }
 
       const rawDt = (now - lastTime) / 1000;
       lastTime = now;
       const dt = clamp(0.001, rawDt, 0.032);
 
-      const vh = window.innerHeight || 800;
+      const rawVh = window.innerHeight || 800;
       const vw = window.innerWidth || 1024;
       const isMobile = vw < 768;
+      // Ignore mobile browser URL-bar height shifts (< 120px) mid-scroll to prevent anchor jumps
+      if (!isMobile) {
+        stableMobileVh = rawVh;
+      } else if (Math.abs(rawVh - stableMobileVh) > 120 || (!isTouchActive && !isRunning)) {
+        stableMobileVh = rawVh;
+      }
+      const vh = isMobile ? stableMobileVh : rawVh;
 
+      const usingTouchAnchor = isTouchActive || now - lastTouchEndTime < 350;
       const currentScroll = readScrollY();
-      const deltaS = currentScroll - prevScroll;
-      prevScroll = currentScroll;
+      let deltaS: number;
+      if (isMobile || usingTouchAnchor) {
+        // Low-pass filter quantized mobile scrollY updates so main-thread touch lag never jitters
+        filteredScroll = damp(filteredScroll, currentScroll, 22, dt);
+        deltaS = filteredScroll - prevScroll;
+        prevScroll = filteredScroll;
+      } else {
+        filteredScroll = currentScroll;
+        deltaS = currentScroll - prevScroll;
+        prevScroll = currentScroll;
+      }
 
       const instantVel = deltaS / dt;
       smoothVel = damp(smoothVel, instantVel, 14, dt);
@@ -254,7 +278,6 @@ export function IMessageScrollFeed({
       }
 
       // On touch drag/momentum, anchor to the user's finger; on wheel/trackpad, lead with scroll direction
-      const usingTouchAnchor = isTouchActive || now - lastTouchEndTime < 350;
       const targetAnchor = usingTouchAnchor
         ? clamp(0.1, touchClientY / vh, 0.9)
         : 0.5 - 0.38 * dirFactor;
@@ -296,8 +319,8 @@ export function IMessageScrollFeed({
         return;
       }
 
-      const baseR = isMobile ? 0.165 : 0.205;
-      const spreadR = isMobile ? 0.23 : 0.28;
+      const baseR = isMobile ? 0.18 : 0.205;
+      const spreadR = isMobile ? 0.24 : 0.28;
       const renderOffsets = new Float64Array(count);
       const renderScalesY = new Float64Array(count);
       const dirSign = Math.abs(dirFactor) > 0.08 ? Math.sign(dirFactor) : 0;
@@ -306,6 +329,7 @@ export function IMessageScrollFeed({
       let bestAnchorDist = Infinity;
       let anyActive =
         Math.abs(deltaS) > SETTLE_EPSILON ||
+        Math.abs(currentScroll - filteredScroll) > 0.15 ||
         Math.abs(overscrollY) > SETTLE_EPSILON ||
         Math.abs(overscrollVel) > VEL_EPSILON ||
         isPullingOverscroll;
@@ -385,7 +409,9 @@ export function IMessageScrollFeed({
       }
 
       // Apply GPU transforms only for elements inside or near the viewport
-      const bufferPx = 360;
+      const bufferPx = isMobile ? 160 : 360;
+      const yWriteThreshold = isMobile ? 0.08 : 0.005;
+      const sWriteThreshold = isMobile ? 0.0008 : 0.0002;
       for (let i = 0; i < count; i++) {
         const b = bubbles[i];
         const topVP = b.docTop - currentScroll;
@@ -405,12 +431,12 @@ export function IMessageScrollFeed({
             b.lastAppliedSY = 1;
           }
         } else if (
-          Math.abs(roundedY - b.lastAppliedY) > 0.005 ||
-          Math.abs(roundedSY - b.lastAppliedSY) > 0.0002
+          Math.abs(roundedY - b.lastAppliedY) > yWriteThreshold ||
+          Math.abs(roundedSY - b.lastAppliedSY) > sWriteThreshold
         ) {
           // Subtle volume-preserving horizontal counter-scale paired with vertical stretch
           const roundedSX = 1 - (roundedSY - 1) * 0.42;
-          b.el.style.transform = `translate3d(0, ${roundedY.toFixed(2)}px, 0) scale3d(${roundedSX.toFixed(4)}, ${roundedSY.toFixed(4)}, 1)`;
+          b.el.style.transform = `translate3d(0, ${roundedY.toFixed(isMobile ? 1 : 2)}px, 0) scale3d(${roundedSX.toFixed(4)}, ${roundedSY.toFixed(4)}, 1)`;
           b.lastAppliedY = roundedY;
           b.lastAppliedSY = roundedSY;
         }
@@ -548,7 +574,15 @@ export function IMessageScrollFeed({
     window.addEventListener('touchend', handleTouchEnd, { passive: true });
     window.addEventListener('touchcancel', handleTouchEnd, { passive: true });
 
-    // Observe container size changes & font loading
+    // Observe container size changes & font loading (ignore mobile URL-bar height-only changes mid-scroll)
+    const checkWidthResize = () => {
+      const nextWidth = containerRef.current?.clientWidth ?? 0;
+      if (nextWidth !== lastContainerWidth) {
+        lastContainerWidth = nextWidth;
+        needsMeasureRef.current = true;
+      }
+    };
+
     const resizeObserver = new ResizeObserver(() => {
       needsMeasureRef.current = true;
     });
@@ -557,17 +591,24 @@ export function IMessageScrollFeed({
     }
 
     const handleResize = () => {
-      needsMeasureRef.current = true;
+      checkWidthResize();
+      if (window.innerWidth >= 768) {
+        needsMeasureRef.current = true;
+      }
     };
     window.addEventListener('resize', handleResize, { passive: true });
 
+    let isDisposed = false;
     if (document.fonts?.ready) {
       document.fonts.ready.then(() => {
-        needsMeasureRef.current = true;
+        if (!isDisposed) {
+          needsMeasureRef.current = true;
+        }
       });
     }
 
     return () => {
+      isDisposed = true;
       if (rafId !== null) cancelAnimationFrame(rafId);
       if (wheelReleaseTimer) clearTimeout(wheelReleaseTimer);
       reducedMotionQuery.removeEventListener('change', handleReducedMotionChange);

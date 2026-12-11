@@ -59,9 +59,19 @@ export default function AmbientBackdrop({
         }}
       />
 
-      {/* Layer 2: Slow drifting silk aurora ribbons for glass refraction depth */}
+      {/* Layer 2: Pre-feathered gradient aurora on mobile (0ms blur cost); blurred silk ribbons on desktop */}
       <div
-        className={`absolute -top-[18%] -left-[12%] w-[72vw] max-w-[920px] h-[52vh] max-h-[560px] rounded-full blur-[120px] sm:blur-[150px] ambient-aurora-a transition-opacity duration-1000 ${
+        className={`md:hidden absolute inset-0 transition-opacity duration-1000 ${
+          intensified ? 'opacity-95' : 'opacity-75'
+        }`}
+        style={{
+          background:
+            'radial-gradient(ellipse 75% 45% at 15% 10%, rgba(37, 65, 148, 0.22) 0%, rgba(56, 189, 248, 0.06) 42%, transparent 74%), radial-gradient(ellipse 70% 45% at 88% 48%, rgba(180, 83, 9, 0.16) 0%, rgba(245, 158, 11, 0.06) 40%, transparent 72%), radial-gradient(ellipse 75% 45% at 28% 90%, rgba(88, 28, 135, 0.14) 0%, rgba(30, 58, 138, 0.1) 45%, transparent 74%)',
+        }}
+      />
+
+      <div
+        className={`hidden md:block absolute -top-[18%] -left-[12%] w-[72vw] max-w-[920px] h-[52vh] max-h-[560px] rounded-full blur-[150px] ambient-aurora-a transition-opacity duration-1000 ${
           intensified ? 'opacity-90' : 'opacity-65'
         }`}
         style={{
@@ -71,7 +81,7 @@ export default function AmbientBackdrop({
       />
 
       <div
-        className={`absolute top-[28%] -right-[16%] w-[64vw] max-w-[820px] h-[54vh] max-h-[580px] rounded-full blur-[130px] sm:blur-[160px] ambient-aurora-b transition-opacity duration-1000 ${
+        className={`hidden md:block absolute top-[28%] -right-[16%] w-[64vw] max-w-[820px] h-[54vh] max-h-[580px] rounded-full blur-[160px] ambient-aurora-b transition-opacity duration-1000 ${
           intensified ? 'opacity-95' : 'opacity-65'
         }`}
         style={{
@@ -81,7 +91,7 @@ export default function AmbientBackdrop({
       />
 
       <div
-        className={`absolute -bottom-[16%] left-[12%] w-[68vw] max-w-[880px] h-[48vh] max-h-[520px] rounded-full blur-[130px] sm:blur-[160px] ambient-aurora-c transition-opacity duration-1000 ${
+        className={`hidden md:block absolute -bottom-[16%] left-[12%] w-[68vw] max-w-[880px] h-[48vh] max-h-[520px] rounded-full blur-[160px] ambient-aurora-c transition-opacity duration-1000 ${
           intensified ? 'opacity-85' : 'opacity-55'
         }`}
         style={{
@@ -158,7 +168,9 @@ export default function AmbientBackdrop({
         {EMBERS.map((ember, idx) => (
           <span
             key={idx}
-            className="absolute rounded-full ambient-ember"
+            className={`absolute rounded-full ambient-ember ${
+              idx % 2 === 1 ? 'hidden md:block' : ''
+            }`}
             style={{
               left: ember.left,
               top: ember.top,
@@ -179,9 +191,9 @@ export default function AmbientBackdrop({
         ))}
       </div>
 
-      {/* Layer 5: Subtle anti-banding film grain & perimeter vignette */}
+      {/* Layer 5: Subtle anti-banding film grain (desktop) & perimeter vignette */}
       <div
-        className="absolute inset-0 opacity-[0.025]"
+        className="hidden md:block absolute inset-0 opacity-[0.025]"
         style={{
           backgroundImage:
             'url("data:image/svg+xml,%3Csvg viewBox=\'0 0 160 160\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'n\'%3E%3CfeTurbulence type=\'fractalNoise\' baseFrequency=\'0.85\' numOctaves=\'2\' stitchTiles=\'stitch\'/%3E%3C/filter%3E%3Crect width=\'100%25\' height=\'100%25\' filter=\'url(%23n)\'/%3E%3C/svg%3E")',

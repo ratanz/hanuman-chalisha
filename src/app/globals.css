@@ -83,8 +83,6 @@ body {
 
 /* Subtle press feedback without hover border highlight or size expansion */
 .chalisa-bubble-card {
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -92,15 +90,52 @@ body {
   border-color: rgba(255, 255, 255, 0.16);
 }
 
-.chalisa-bubble-card:active {
-  transform: translate3d(0, 0, 0) scale(0.992);
+@media (hover: hover) and (pointer: fine) {
+  .chalisa-bubble-card {
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+  }
+
+  .chalisa-bubble-card:active {
+    transform: translate3d(0, 0, 0) scale(0.992);
+  }
+}
+
+/* Lighter mobile backdrop blur & single compositor layer for 60/120fps touch scrolling */
+@media (max-width: 767px) {
+  .liquid-glass {
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(12px) saturate(145%);
+    -webkit-backdrop-filter: blur(12px) saturate(145%);
+    box-shadow:
+      0 12px 30px rgba(0, 0, 0, 0.45),
+      inset 0 1px 1px rgba(255, 255, 255, 0.2),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.35);
+  }
+
+  .liquid-glass-elevated {
+    backdrop-filter: blur(14px) saturate(150%);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+    box-shadow:
+      0 16px 36px -10px rgba(0, 0, 0, 0.52),
+      inset 0 1px 1px rgba(255, 255, 255, 0.24),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.42);
+  }
+
+  .chalisa-bubble-card {
+    transition: none;
+  }
+
+  .ambient-mandala-spin {
+    animation: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .chalisa-bubble-card,
   .chalisa-bubble-card:active {
     transition: none;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 }
 
