@@ -81,6 +81,14 @@ body {
   border-color: rgba(255, 255, 255, 0.22);
 }
 
+/* Promote GPU layers for scroll bubbles on desktop only */
+@media (min-width: 768px) and (hover: hover) {
+  .imessage-bubble-slot {
+    transform: translate3d(0, 0, 0);
+    backface-visibility: hidden;
+  }
+}
+
 /* Subtle press feedback without hover border highlight or size expansion */
 .chalisa-bubble-card {
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);

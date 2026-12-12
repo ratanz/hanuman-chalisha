@@ -14,6 +14,8 @@ import type Lenis from 'lenis';
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
+const DESKTOP_EFFECT_QUERY = '(min-width: 768px) and (hover: hover)';
+
 interface BubbleNode {
   id: number;
   el: HTMLElement;
@@ -80,8 +82,8 @@ interface IMessageScrollFeedProps {
 }
 
 /**
- * Simulates iMessage-style spring-attached scroll physics across all child IMessageBubble cards,
- * including velocity-driven elastic spacing, spring bounce settlement, and edge rubber-banding.
+ * Simulates iMessage-style spring-attached scroll physics across all child IMessageBubble cards
+ * on desktop devices, while leaving mobile devices on zero-overhead native scrolling.
  */
 export function IMessageScrollFeed({
   children,
@@ -126,7 +128,7 @@ export function IMessageScrollFeed({
     needsMeasureRef.current = true;
 
     return () => {
-      node.el.style.transform = 'translate3d(0, 0, 0)';
+      node.el.style.transform = '';
       bubblesRef.current = bubblesRef.current.filter((b) => b.id !== node.id);
     };
   }, []);
@@ -136,8 +138,9 @@ export function IMessageScrollFeed({
     [registerBubble]
   );
 
-  // Re-measure whenever layoutKey (such as fontSize) changes
+  // Re-measure whenever layoutKey (such as fontSize) changes on desktop
   useIsomorphicLayoutEffect(() => {
+    if (!window.matchMedia(DESKTOP_EFFECT_QUERY).matches) return;
     needsMeasureRef.current = true;
     measureBubbles();
   }, [layoutKey, measureBubbles]);
@@ -145,10 +148,12 @@ export function IMessageScrollFeed({
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    const desktopQuery = window.matchMedia(DESKTOP_EFFECT_QUERY);
     const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     let prefersReducedMotion = reducedMotionQuery.matches;
+    let teardownDesktopEffect: (() => void) | null = null;
 
-    const clearAllTransforms = () => {
+    const resetBubblesToIdentity = (useIdentityLayer: boolean) => {
       const bubbles = bubblesRef.current;
       for (let i = 0; i < bubbles.length; i++) {
         const b = bubbles[i];
@@ -156,473 +161,418 @@ export function IMessageScrollFeed({
         b.pos = 0;
         b.vel = 0;
         b.scaleY = 1;
-        if (b.lastAppliedY !== 0 || b.lastAppliedSY !== 1) {
-          // Keep identity 3D transform so the GPU compositor layer is never torn down (prevents border flicker)
-          b.el.style.transform = 'translate3d(0, 0, 0)';
-          b.lastAppliedY = 0;
-          b.lastAppliedSY = 1;
-        }
+        b.lastAppliedY = 0;
+        b.lastAppliedSY = 1;
+        // Keep identity 3D transform on desktop to prevent compositor layer teardown flicker;
+        // strip inline transform completely on mobile/reduced-motion for zero GPU overhead.
+        b.el.style.transform = useIdentityLayer ? 'translate3d(0, 0, 0)' : '';
       }
     };
-    clearAllRef.current = clearAllTransforms;
 
-    const handleReducedMotionChange = (e: MediaQueryListEvent) => {
-      prefersReducedMotion = e.matches;
-      if (prefersReducedMotion) {
-        clearAllTransforms();
-      }
-    };
-    reducedMotionQuery.addEventListener('change', handleReducedMotionChange);
+    const startDesktopEffect = (): (() => void) => {
+      measureBubbles();
+      let rafId: number | null = null;
+      let isRunning = false;
+      let lastTime = performance.now();
 
-    let rafId: number | null = null;
-    let isRunning = false;
-    let lastTime = performance.now();
+      const getLenis = (): Lenis | undefined =>
+        (window as unknown as { __lenis?: Lenis }).__lenis;
 
-    const getLenis = (): Lenis | undefined =>
-      (window as unknown as { __lenis?: Lenis }).__lenis;
-
-    const readScrollY = (): number => {
-      const lenis = getLenis();
-      if (lenis && lenis.isScrolling === 'smooth') {
-        return lenis.animatedScroll;
-      }
-      return window.scrollY;
-    };
-
-    let prevScroll = readScrollY();
-    let filteredScroll = prevScroll;
-    syncPrevScrollRef.current = () => {
-      prevScroll = readScrollY();
-      filteredScroll = prevScroll;
-    };
-    let smoothVel = 0;
-    let dirFactor = 0;
-    let anchorNorm = 0.5;
-    let stableMobileVh = window.innerHeight || 800;
-    let lastContainerWidth = containerRef.current?.clientWidth ?? 0;
-
-    // Rubber-band overscroll state (top & bottom edges)
-    let rawOverscroll = 0;
-    let overscrollY = 0;
-    let overscrollVel = 0;
-    let isPullingOverscroll = false;
-    let wheelReleaseTimer: ReturnType<typeof setTimeout> | null = null;
-
-    // Touch anchor state (mirrors iOS thumb tracking when dragging)
-    let isTouchActive = false;
-    let touchClientY = window.innerHeight * 0.65;
-    let lastTouchY = 0;
-    let lastTouchEndTime = 0;
-
-    const resetAllState = () => {
-      rawOverscroll = 0;
-      overscrollY = 0;
-      overscrollVel = 0;
-      isPullingOverscroll = false;
-      smoothVel = 0;
-      dirFactor = 0;
-      filteredScroll = readScrollY();
-      prevScroll = filteredScroll;
-      clearAllTransforms();
-    };
-
-    const stepPhysics = (now: number) => {
-      if (prefersReducedMotion || pausedRef.current) {
-        clearAllTransforms();
-        isRunning = false;
-        rafId = null;
-        return;
-      }
-
-      if (needsMeasureRef.current) {
-        measureBubbles();
-        lastContainerWidth = containerRef.current?.clientWidth ?? lastContainerWidth;
-      }
-
-      const rawDt = (now - lastTime) / 1000;
-      lastTime = now;
-      const dt = clamp(0.001, rawDt, 0.032);
-
-      const rawVh = window.innerHeight || 800;
-      const vw = window.innerWidth || 1024;
-      const isMobile = vw < 768;
-      // Ignore mobile browser URL-bar height shifts (< 120px) mid-scroll to prevent anchor jumps
-      if (!isMobile) {
-        stableMobileVh = rawVh;
-      } else if (Math.abs(rawVh - stableMobileVh) > 120 || (!isTouchActive && !isRunning)) {
-        stableMobileVh = rawVh;
-      }
-      const vh = isMobile ? stableMobileVh : rawVh;
-
-      const usingTouchAnchor = isTouchActive || now - lastTouchEndTime < 350;
-      const currentScroll = readScrollY();
-      let deltaS: number;
-      if (isMobile || usingTouchAnchor) {
-        // Low-pass filter quantized mobile scrollY updates so main-thread touch lag never jitters
-        filteredScroll = damp(filteredScroll, currentScroll, 22, dt);
-        deltaS = filteredScroll - prevScroll;
-        prevScroll = filteredScroll;
-      } else {
-        filteredScroll = currentScroll;
-        deltaS = currentScroll - prevScroll;
-        prevScroll = currentScroll;
-      }
-
-      const instantVel = deltaS / dt;
-      smoothVel = damp(smoothVel, instantVel, 14, dt);
-
-      // Hold the last active scroll direction through the rebound so the focal wave stays consistent
-      if (Math.abs(smoothVel) > 8) {
-        const targetDir = clamp(-1, smoothVel / 320, 1);
-        dirFactor = damp(dirFactor, targetDir, 12, dt);
-      }
-
-      // On touch drag/momentum, anchor to the user's finger; on wheel/trackpad, lead with scroll direction
-      const targetAnchor = usingTouchAnchor
-        ? clamp(0.1, touchClientY / vh, 0.9)
-        : 0.5 - 0.38 * dirFactor;
-      anchorNorm = damp(anchorNorm, targetAnchor, 14, dt);
-
-      const velBoost =
-        1 +
-        VELOCITY_BOOST_GAIN *
-          Math.min(1, Math.abs(smoothVel) / VELOCITY_BOOST_REF);
-
-      // Compute rubber-band overscroll target with Apple's hyperbolic damping curve
-      let overscrollTarget = 0;
-      if (isPullingOverscroll && Math.abs(rawOverscroll) > 0.1) {
-        const sign = Math.sign(rawOverscroll);
-        const abs = Math.abs(rawOverscroll);
-        overscrollTarget =
-          sign * MAX_OVERSCROLL * (1 - 1 / ((abs * 0.55) / MAX_OVERSCROLL + 1));
-      }
-
-      const impulseDelta = clamp(-IMPULSE_CLAMP, deltaS, IMPULSE_CLAMP);
-      const substeps = dt > 0.018 ? 2 : 1;
-      const subDt = dt / substeps;
-      const subImpulse = impulseDelta / substeps;
-
-      // Advance overscroll spring
-      for (let s = 0; s < substeps; s++) {
-        const osForce =
-          OVERSCROLL_STIFFNESS * (overscrollTarget - overscrollY) -
-          OVERSCROLL_DAMPING * overscrollVel;
-        overscrollVel += osForce * subDt;
-        overscrollY += overscrollVel * subDt;
-      }
-
-      const bubbles = bubblesRef.current;
-      const count = bubbles.length;
-      if (count === 0) {
-        isRunning = false;
-        rafId = null;
-        return;
-      }
-
-      const baseR = isMobile ? 0.18 : 0.205;
-      const spreadR = isMobile ? 0.24 : 0.28;
-      const renderOffsets = new Float64Array(count);
-      const renderScalesY = new Float64Array(count);
-      const dirSign = Math.abs(dirFactor) > 0.08 ? Math.sign(dirFactor) : 0;
-
-      let anchorIdx = 0;
-      let bestAnchorDist = Infinity;
-      let anyActive =
-        Math.abs(deltaS) > SETTLE_EPSILON ||
-        Math.abs(currentScroll - filteredScroll) > 0.15 ||
-        Math.abs(overscrollY) > SETTLE_EPSILON ||
-        Math.abs(overscrollVel) > VEL_EPSILON ||
-        isPullingOverscroll;
-
-      for (let i = 0; i < count; i++) {
-        const b = bubbles[i];
-        const centerViewportY = b.docTop + b.height * 0.5 - currentScroll;
-        const centerNorm = clamp(0, centerViewportY / vh, 1);
-
-        const dist = Math.abs(centerNorm - anchorNorm);
-        if (dist < bestAnchorDist) {
-          bestAnchorDist = dist;
-          anchorIdx = i;
+      const readScrollY = (): number => {
+        const lenis = getLenis();
+        if (lenis && lenis.isScrolling === 'smooth') {
+          return lenis.animatedScroll;
         }
+        return window.scrollY;
+      };
 
-        const r = baseR + spreadR * dist;
-        const stiffness = BASE_STIFFNESS - STIFFNESS_SPREAD * dist;
-        const damping = 2 * SPRING_ZETA * Math.sqrt(stiffness);
+      let prevScroll = readScrollY();
+      syncPrevScrollRef.current = () => {
+        prevScroll = readScrollY();
+      };
+      let smoothVel = 0;
+      let dirFactor = 0;
+      let anchorNorm = 0.5;
 
-        for (let s = 0; s < substeps; s++) {
-          b.target += r * subImpulse * velBoost;
-          const force = stiffness * (b.target - b.pos) - damping * b.vel;
-          b.vel += force * subDt;
-          b.pos += b.vel * subDt;
-        }
+      // Rubber-band overscroll state (top & bottom edges)
+      let rawOverscroll = 0;
+      let overscrollY = 0;
+      let overscrollVel = 0;
+      let isPullingOverscroll = false;
+      let wheelReleaseTimer: ReturnType<typeof setTimeout> | null = null;
 
-        const rawLag = b.target - b.pos;
-        if (
-          Math.abs(rawLag) > SETTLE_EPSILON ||
-          Math.abs(b.vel) > VEL_EPSILON
-        ) {
-          anyActive = true;
-        }
-
-        let y = MAX_SCROLL_LAG * Math.tanh(rawLag / MAX_SCROLL_LAG);
-
-        // Velocity-coupled elastic squash & stretch synchronized with the spring rebound
-        let targetScaleY = 1;
-        if (dirSign !== 0) {
-          const signedTension = rawLag * dirSign;
-          if (signedTension > 0) {
-            targetScaleY += 0.018 * Math.min(1, signedTension / 36);
-          } else {
-            targetScaleY -= 0.014 * Math.min(1, -signedTension / 28);
-          }
-        }
-
-        // Add subtle gradient stretch when rubber-banding at top or bottom edge
-        if (overscrollY > 0.01) {
-          y += overscrollY * (1 + 0.16 * (1 - centerNorm));
-          targetScaleY += 0.016 * Math.min(1, overscrollY / MAX_OVERSCROLL);
-        } else if (overscrollY < -0.01) {
-          y += overscrollY * (1 + 0.16 * centerNorm);
-          targetScaleY += 0.016 * Math.min(1, -overscrollY / MAX_OVERSCROLL);
-        }
-
-        b.scaleY = damp(b.scaleY, targetScaleY, 18, dt);
-        if (Math.abs(b.scaleY - 1) > SCALE_SETTLE_EPSILON) {
-          anyActive = true;
-        }
-
-        renderOffsets[i] = y;
-        renderScalesY[i] = b.scaleY;
-      }
-
-      // Pairwise non-overlap compression guard outward from the focal bubble
-      const maxCompress = isMobile ? 8.0 : 13.0;
-      for (let i = anchorIdx + 1; i < count; i++) {
-        if (renderOffsets[i] < renderOffsets[i - 1] - maxCompress) {
-          renderOffsets[i] = renderOffsets[i - 1] - maxCompress;
-        }
-      }
-      for (let i = anchorIdx - 1; i >= 0; i--) {
-        if (renderOffsets[i] > renderOffsets[i + 1] + maxCompress) {
-          renderOffsets[i] = renderOffsets[i + 1] + maxCompress;
-        }
-      }
-
-      // Apply GPU transforms only for elements inside or near the viewport
-      const bufferPx = isMobile ? 160 : 360;
-      const yWriteThreshold = isMobile ? 0.08 : 0.005;
-      const sWriteThreshold = isMobile ? 0.0008 : 0.0002;
-      for (let i = 0; i < count; i++) {
-        const b = bubbles[i];
-        const topVP = b.docTop - currentScroll;
-        const bottomVP = topVP + b.height;
-        const nearViewport = bottomVP > -bufferPx && topVP < vh + bufferPx;
-
-        const targetY = nearViewport ? renderOffsets[i] : 0;
-        const roundedY = Math.abs(targetY) < SETTLE_EPSILON ? 0 : targetY;
-        const targetSY = nearViewport ? renderScalesY[i] : 1;
-        const roundedSY =
-          Math.abs(targetSY - 1) < SCALE_SETTLE_EPSILON ? 1 : targetSY;
-
-        if (roundedY === 0 && roundedSY === 1) {
+      const clearAllTransforms = () => {
+        const bubbles = bubblesRef.current;
+        for (let i = 0; i < bubbles.length; i++) {
+          const b = bubbles[i];
+          b.target = 0;
+          b.pos = 0;
+          b.vel = 0;
+          b.scaleY = 1;
           if (b.lastAppliedY !== 0 || b.lastAppliedSY !== 1) {
             b.el.style.transform = 'translate3d(0, 0, 0)';
             b.lastAppliedY = 0;
             b.lastAppliedSY = 1;
           }
-        } else if (
-          Math.abs(roundedY - b.lastAppliedY) > yWriteThreshold ||
-          Math.abs(roundedSY - b.lastAppliedSY) > sWriteThreshold
-        ) {
-          // Subtle volume-preserving horizontal counter-scale paired with vertical stretch
-          const roundedSX = 1 - (roundedSY - 1) * 0.42;
-          b.el.style.transform = `translate3d(0, ${roundedY.toFixed(isMobile ? 1 : 2)}px, 0) scale3d(${roundedSX.toFixed(4)}, ${roundedSY.toFixed(4)}, 1)`;
-          b.lastAppliedY = roundedY;
-          b.lastAppliedSY = roundedSY;
         }
-      }
+      };
+      clearAllRef.current = clearAllTransforms;
 
-      if (anyActive) {
-        rafId = requestAnimationFrame(stepPhysics);
-      } else {
-        resetAllState();
-        isRunning = false;
-        rafId = null;
-      }
-    };
+      const resetAllState = () => {
+        rawOverscroll = 0;
+        overscrollY = 0;
+        overscrollVel = 0;
+        isPullingOverscroll = false;
+        smoothVel = 0;
+        dirFactor = 0;
+        clearAllTransforms();
+      };
 
-    const wakeLoop = () => {
-      if (prefersReducedMotion || pausedRef.current) return;
-      if (!isRunning) {
-        isRunning = true;
-        lastTime = performance.now();
-        // Keep prevScroll untouched so the triggering scroll frame's deltaS is never swallowed
-        rafId = requestAnimationFrame(stepPhysics);
-      }
-    };
+      const stepPhysics = (now: number) => {
+        if (prefersReducedMotion || pausedRef.current || !desktopQuery.matches) {
+          clearAllTransforms();
+          isRunning = false;
+          rafId = null;
+          return;
+        }
 
-    const handleBoundaryImpulse = (deltaY: number, isWheelInput: boolean) => {
-      if (prefersReducedMotion || pausedRef.current) return;
-      const lenis = getLenis();
-      const scroll = lenis ? lenis.animatedScroll : window.scrollY;
-      const limit = lenis
-        ? lenis.limit
-        : Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        if (needsMeasureRef.current) {
+          measureBubbles();
+        }
 
-      // Avoid double rubber-banding if the browser itself natively overscrolls (e.g. iOS Safari)
-      if (window.scrollY < -0.5 || window.scrollY > limit + 0.5) return;
+        const rawDt = (now - lastTime) / 1000;
+        lastTime = now;
+        const dt = clamp(0.001, rawDt, 0.032);
 
-      const atTop = scroll <= 0.5 && deltaY < 0;
-      const atBottom = scroll >= limit - 0.5 && deltaY > 0;
+        const vh = window.innerHeight || 800;
+        const currentScroll = readScrollY();
+        const deltaS = currentScroll - prevScroll;
+        prevScroll = currentScroll;
 
-      if (atTop || atBottom) {
-        isPullingOverscroll = true;
-        rawOverscroll += -deltaY * (isWheelInput ? 0.45 : 0.6);
-        wakeLoop();
+        const instantVel = deltaS / dt;
+        smoothVel = damp(smoothVel, instantVel, 14, dt);
 
-        if (isWheelInput) {
+        // Hold the last active scroll direction through the rebound so the focal wave stays consistent
+        if (Math.abs(smoothVel) > 8) {
+          const targetDir = clamp(-1, smoothVel / 320, 1);
+          dirFactor = damp(dirFactor, targetDir, 12, dt);
+        }
+
+        const targetAnchor = 0.5 - 0.38 * dirFactor;
+        anchorNorm = damp(anchorNorm, targetAnchor, 14, dt);
+
+        const velBoost =
+          1 +
+          VELOCITY_BOOST_GAIN *
+            Math.min(1, Math.abs(smoothVel) / VELOCITY_BOOST_REF);
+
+        // Compute rubber-band overscroll target with Apple's hyperbolic damping curve
+        let overscrollTarget = 0;
+        if (isPullingOverscroll && Math.abs(rawOverscroll) > 0.1) {
+          const sign = Math.sign(rawOverscroll);
+          const abs = Math.abs(rawOverscroll);
+          overscrollTarget =
+            sign * MAX_OVERSCROLL * (1 - 1 / ((abs * 0.55) / MAX_OVERSCROLL + 1));
+        }
+
+        const impulseDelta = clamp(-IMPULSE_CLAMP, deltaS, IMPULSE_CLAMP);
+        const substeps = dt > 0.018 ? 2 : 1;
+        const subDt = dt / substeps;
+        const subImpulse = impulseDelta / substeps;
+
+        // Advance overscroll spring
+        for (let s = 0; s < substeps; s++) {
+          const osForce =
+            OVERSCROLL_STIFFNESS * (overscrollTarget - overscrollY) -
+            OVERSCROLL_DAMPING * overscrollVel;
+          overscrollVel += osForce * subDt;
+          overscrollY += overscrollVel * subDt;
+        }
+
+        const bubbles = bubblesRef.current;
+        const count = bubbles.length;
+        if (count === 0) {
+          isRunning = false;
+          rafId = null;
+          return;
+        }
+
+        const baseR = 0.205;
+        const spreadR = 0.28;
+        const renderOffsets = new Float64Array(count);
+        const renderScalesY = new Float64Array(count);
+        const dirSign = Math.abs(dirFactor) > 0.08 ? Math.sign(dirFactor) : 0;
+
+        let anchorIdx = 0;
+        let bestAnchorDist = Infinity;
+        let anyActive =
+          Math.abs(deltaS) > SETTLE_EPSILON ||
+          Math.abs(overscrollY) > SETTLE_EPSILON ||
+          Math.abs(overscrollVel) > VEL_EPSILON ||
+          isPullingOverscroll;
+
+        for (let i = 0; i < count; i++) {
+          const b = bubbles[i];
+          const centerViewportY = b.docTop + b.height * 0.5 - currentScroll;
+          const centerNorm = clamp(0, centerViewportY / vh, 1);
+
+          const dist = Math.abs(centerNorm - anchorNorm);
+          if (dist < bestAnchorDist) {
+            bestAnchorDist = dist;
+            anchorIdx = i;
+          }
+
+          const r = baseR + spreadR * dist;
+          const stiffness = BASE_STIFFNESS - STIFFNESS_SPREAD * dist;
+          const damping = 2 * SPRING_ZETA * Math.sqrt(stiffness);
+
+          for (let s = 0; s < substeps; s++) {
+            b.target += r * subImpulse * velBoost;
+            const force = stiffness * (b.target - b.pos) - damping * b.vel;
+            b.vel += force * subDt;
+            b.pos += b.vel * subDt;
+          }
+
+          const rawLag = b.target - b.pos;
+          if (
+            Math.abs(rawLag) > SETTLE_EPSILON ||
+            Math.abs(b.vel) > VEL_EPSILON
+          ) {
+            anyActive = true;
+          }
+
+          let y = MAX_SCROLL_LAG * Math.tanh(rawLag / MAX_SCROLL_LAG);
+
+          // Velocity-coupled elastic squash & stretch synchronized with the spring rebound
+          let targetScaleY = 1;
+          if (dirSign !== 0) {
+            const signedTension = rawLag * dirSign;
+            if (signedTension > 0) {
+              targetScaleY += 0.018 * Math.min(1, signedTension / 36);
+            } else {
+              targetScaleY -= 0.014 * Math.min(1, -signedTension / 28);
+            }
+          }
+
+          // Add subtle gradient stretch when rubber-banding at top or bottom edge
+          if (overscrollY > 0.01) {
+            y += overscrollY * (1 + 0.16 * (1 - centerNorm));
+            targetScaleY += 0.016 * Math.min(1, overscrollY / MAX_OVERSCROLL);
+          } else if (overscrollY < -0.01) {
+            y += overscrollY * (1 + 0.16 * centerNorm);
+            targetScaleY += 0.016 * Math.min(1, -overscrollY / MAX_OVERSCROLL);
+          }
+
+          b.scaleY = damp(b.scaleY, targetScaleY, 18, dt);
+          if (Math.abs(b.scaleY - 1) > SCALE_SETTLE_EPSILON) {
+            anyActive = true;
+          }
+
+          renderOffsets[i] = y;
+          renderScalesY[i] = b.scaleY;
+        }
+
+        // Pairwise non-overlap compression guard outward from the focal bubble
+        const maxCompress = 13.0;
+        for (let i = anchorIdx + 1; i < count; i++) {
+          if (renderOffsets[i] < renderOffsets[i - 1] - maxCompress) {
+            renderOffsets[i] = renderOffsets[i - 1] - maxCompress;
+          }
+        }
+        for (let i = anchorIdx - 1; i >= 0; i--) {
+          if (renderOffsets[i] > renderOffsets[i + 1] + maxCompress) {
+            renderOffsets[i] = renderOffsets[i + 1] + maxCompress;
+          }
+        }
+
+        // Apply GPU transforms only for elements inside or near the viewport
+        const bufferPx = 360;
+        for (let i = 0; i < count; i++) {
+          const b = bubbles[i];
+          const topVP = b.docTop - currentScroll;
+          const bottomVP = topVP + b.height;
+          const nearViewport = bottomVP > -bufferPx && topVP < vh + bufferPx;
+
+          const targetY = nearViewport ? renderOffsets[i] : 0;
+          const roundedY = Math.abs(targetY) < SETTLE_EPSILON ? 0 : targetY;
+          const targetSY = nearViewport ? renderScalesY[i] : 1;
+          const roundedSY =
+            Math.abs(targetSY - 1) < SCALE_SETTLE_EPSILON ? 1 : targetSY;
+
+          if (roundedY === 0 && roundedSY === 1) {
+            if (b.lastAppliedY !== 0 || b.lastAppliedSY !== 1) {
+              b.el.style.transform = 'translate3d(0, 0, 0)';
+              b.lastAppliedY = 0;
+              b.lastAppliedSY = 1;
+            }
+          } else if (
+            Math.abs(roundedY - b.lastAppliedY) > 0.005 ||
+            Math.abs(roundedSY - b.lastAppliedSY) > 0.0002
+          ) {
+            // Subtle volume-preserving horizontal counter-scale paired with vertical stretch
+            const roundedSX = 1 - (roundedSY - 1) * 0.42;
+            b.el.style.transform = `translate3d(0, ${roundedY.toFixed(2)}px, 0) scale3d(${roundedSX.toFixed(4)}, ${roundedSY.toFixed(4)}, 1)`;
+            b.lastAppliedY = roundedY;
+            b.lastAppliedSY = roundedSY;
+          }
+        }
+
+        if (anyActive) {
+          rafId = requestAnimationFrame(stepPhysics);
+        } else {
+          resetAllState();
+          isRunning = false;
+          rafId = null;
+        }
+      };
+
+      const wakeLoop = () => {
+        if (prefersReducedMotion || pausedRef.current || !desktopQuery.matches) return;
+        if (!isRunning) {
+          isRunning = true;
+          lastTime = performance.now();
+          rafId = requestAnimationFrame(stepPhysics);
+        }
+      };
+
+      const handleBoundaryImpulse = (deltaY: number) => {
+        if (prefersReducedMotion || pausedRef.current) return;
+        const lenis = getLenis();
+        const scroll = lenis ? lenis.animatedScroll : window.scrollY;
+        const limit = lenis
+          ? lenis.limit
+          : Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+
+        if (window.scrollY < -0.5 || window.scrollY > limit + 0.5) return;
+
+        const atTop = scroll <= 0.5 && deltaY < 0;
+        const atBottom = scroll >= limit - 0.5 && deltaY > 0;
+
+        if (atTop || atBottom) {
+          isPullingOverscroll = true;
+          rawOverscroll += -deltaY * 0.45;
+          wakeLoop();
+
           if (wheelReleaseTimer) clearTimeout(wheelReleaseTimer);
           wheelReleaseTimer = setTimeout(() => {
             isPullingOverscroll = false;
             rawOverscroll = 0;
             wakeLoop();
           }, 95);
-        }
-      } else if (Math.abs(rawOverscroll) > 0.5) {
-        // User reversed direction back into the page while stretched at an edge
-        const prevSign = Math.sign(rawOverscroll);
-        if ((prevSign > 0 && deltaY > 0) || (prevSign < 0 && deltaY < 0)) {
-          rawOverscroll += -deltaY * 0.5;
-          if (Math.sign(rawOverscroll) !== prevSign) {
-            rawOverscroll = 0;
-            isPullingOverscroll = false;
+        } else if (Math.abs(rawOverscroll) > 0.5) {
+          const prevSign = Math.sign(rawOverscroll);
+          if ((prevSign > 0 && deltaY > 0) || (prevSign < 0 && deltaY < 0)) {
+            rawOverscroll += -deltaY * 0.5;
+            if (Math.sign(rawOverscroll) !== prevSign) {
+              rawOverscroll = 0;
+              isPullingOverscroll = false;
+            }
+            wakeLoop();
           }
-          wakeLoop();
         }
-      }
-    };
+      };
 
-    // Bind to Lenis if present (and also listen for delayed 'lenis:ready' due to parent/child effect ordering)
-    let detachLenis: (() => void) | null = null;
-    const attachLenis = (lenisInstance: Lenis | undefined) => {
-      if (!lenisInstance || detachLenis) return;
-      const unsubScroll = lenisInstance.on('scroll', () => {
+      let detachLenis: (() => void) | null = null;
+      const attachLenis = (lenisInstance: Lenis | undefined) => {
+        if (!lenisInstance || detachLenis) return;
+        const unsubScroll = lenisInstance.on('scroll', () => {
+          wakeLoop();
+        });
+        const unsubVirtual = lenisInstance.on('virtual-scroll', ({ deltaY, event }) => {
+          if (event.type === 'wheel') {
+            handleBoundaryImpulse(deltaY);
+          }
+        });
+        detachLenis = () => {
+          unsubScroll();
+          unsubVirtual();
+        };
+      };
+
+      attachLenis(getLenis());
+      const handleLenisReady = (e: Event) => {
+        const customEvent = e as CustomEvent<Lenis>;
+        attachLenis(customEvent.detail || getLenis());
+      };
+      window.addEventListener('lenis:ready', handleLenisReady);
+
+      const handleNativeScroll = () => {
         wakeLoop();
-      });
-      const unsubVirtual = lenisInstance.on('virtual-scroll', ({ deltaY, event }) => {
-        if (event.type === 'wheel') {
-          handleBoundaryImpulse(deltaY, true);
+      };
+      window.addEventListener('scroll', handleNativeScroll, { passive: true });
+
+      const handleFallbackWheel = (e: WheelEvent) => {
+        if (!getLenis()) {
+          handleBoundaryImpulse(e.deltaY);
         }
+      };
+      window.addEventListener('wheel', handleFallbackWheel, { passive: true });
+
+      const resizeObserver = new ResizeObserver(() => {
+        needsMeasureRef.current = true;
       });
-      detachLenis = () => {
-        unsubScroll();
-        unsubVirtual();
+      if (containerRef.current) {
+        resizeObserver.observe(containerRef.current);
+      }
+
+      const handleResize = () => {
+        needsMeasureRef.current = true;
+      };
+      window.addEventListener('resize', handleResize, { passive: true });
+
+      let isDisposed = false;
+      if (document.fonts?.ready) {
+        document.fonts.ready.then(() => {
+          if (!isDisposed) {
+            needsMeasureRef.current = true;
+          }
+        });
+      }
+
+      return () => {
+        isDisposed = true;
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        if (wheelReleaseTimer) clearTimeout(wheelReleaseTimer);
+        window.removeEventListener('lenis:ready', handleLenisReady);
+        window.removeEventListener('scroll', handleNativeScroll);
+        window.removeEventListener('wheel', handleFallbackWheel);
+        window.removeEventListener('resize', handleResize);
+        resizeObserver.disconnect();
+        detachLenis?.();
+        resetBubblesToIdentity(false);
       };
     };
 
-    attachLenis(getLenis());
-    const handleLenisReady = (e: Event) => {
-      const customEvent = e as CustomEvent<Lenis>;
-      attachLenis(customEvent.detail || getLenis());
-    };
-    window.addEventListener('lenis:ready', handleLenisReady);
-
-    // Native scroll listener (handles touch momentum, scrollbar dragging, keyboard navigation)
-    const handleNativeScroll = () => {
-      wakeLoop();
-    };
-    window.addEventListener('scroll', handleNativeScroll, { passive: true });
-
-    // Fallback wheel listener in case Lenis is not active yet
-    const handleFallbackWheel = (e: WheelEvent) => {
-      if (!getLenis()) {
-        handleBoundaryImpulse(e.deltaY, true);
-      }
-    };
-    window.addEventListener('wheel', handleFallbackWheel, { passive: true });
-
-    // Touch listeners for mobile focal anchor & edge rubber-banding
-    const handleTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 0) return;
-      isTouchActive = true;
-      touchClientY = e.touches[0].clientY;
-      lastTouchY = touchClientY;
-    };
-
-    const handleTouchMove = (e: TouchEvent) => {
-      if (e.touches.length === 0) return;
-      const currentY = e.touches[0].clientY;
-      const deltaY = lastTouchY - currentY;
-      lastTouchY = currentY;
-      touchClientY = currentY;
-      handleBoundaryImpulse(deltaY, false);
-      wakeLoop();
-    };
-
-    const handleTouchEnd = () => {
-      isTouchActive = false;
-      lastTouchEndTime = performance.now();
-      if (isPullingOverscroll || Math.abs(rawOverscroll) > 0.1) {
-        isPullingOverscroll = false;
-        rawOverscroll = 0;
-        wakeLoop();
-      }
-    };
-
-    window.addEventListener('touchstart', handleTouchStart, { passive: true });
-    window.addEventListener('touchmove', handleTouchMove, { passive: true });
-    window.addEventListener('touchend', handleTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', handleTouchEnd, { passive: true });
-
-    // Observe container size changes & font loading (ignore mobile URL-bar height-only changes mid-scroll)
-    const checkWidthResize = () => {
-      const nextWidth = containerRef.current?.clientWidth ?? 0;
-      if (nextWidth !== lastContainerWidth) {
-        lastContainerWidth = nextWidth;
-        needsMeasureRef.current = true;
-      }
-    };
-
-    const resizeObserver = new ResizeObserver(() => {
-      needsMeasureRef.current = true;
-    });
-    if (containerRef.current) {
-      resizeObserver.observe(containerRef.current);
-    }
-
-    const handleResize = () => {
-      checkWidthResize();
-      if (window.innerWidth >= 768) {
-        needsMeasureRef.current = true;
-      }
-    };
-    window.addEventListener('resize', handleResize, { passive: true });
-
-    let isDisposed = false;
-    if (document.fonts?.ready) {
-      document.fonts.ready.then(() => {
-        if (!isDisposed) {
-          needsMeasureRef.current = true;
+    const syncDesktopMode = () => {
+      if (desktopQuery.matches && !prefersReducedMotion) {
+        if (!teardownDesktopEffect) {
+          resetBubblesToIdentity(true);
+          teardownDesktopEffect = startDesktopEffect();
         }
-      });
-    }
+      } else {
+        teardownDesktopEffect?.();
+        teardownDesktopEffect = null;
+        clearAllRef.current = () => {};
+        syncPrevScrollRef.current = () => {};
+        resetBubblesToIdentity(false);
+      }
+    };
+
+    const handleReducedMotionChange = (e: MediaQueryListEvent) => {
+      prefersReducedMotion = e.matches;
+      syncDesktopMode();
+    };
+
+    syncDesktopMode();
+    desktopQuery.addEventListener('change', syncDesktopMode);
+    reducedMotionQuery.addEventListener('change', handleReducedMotionChange);
 
     return () => {
-      isDisposed = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      if (wheelReleaseTimer) clearTimeout(wheelReleaseTimer);
+      desktopQuery.removeEventListener('change', syncDesktopMode);
       reducedMotionQuery.removeEventListener('change', handleReducedMotionChange);
-      window.removeEventListener('lenis:ready', handleLenisReady);
-      window.removeEventListener('scroll', handleNativeScroll);
-      window.removeEventListener('wheel', handleFallbackWheel);
-      window.removeEventListener('touchstart', handleTouchStart);
-      window.removeEventListener('touchmove', handleTouchMove);
-      window.removeEventListener('touchend', handleTouchEnd);
-      window.removeEventListener('touchcancel', handleTouchEnd);
-      window.removeEventListener('resize', handleResize);
-      resizeObserver.disconnect();
-      detachLenis?.();
-      clearAllTransforms();
+      teardownDesktopEffect?.();
+      teardownDesktopEffect = null;
+      resetBubblesToIdentity(false);
     };
   }, [measureBubbles]);
 
@@ -669,8 +619,7 @@ export function IMessageBubble({
   return (
     <div
       ref={elRef}
-      className={className}
-      style={{ transform: 'translate3d(0, 0, 0)', backfaceVisibility: 'hidden' }}
+      className={className ? `imessage-bubble-slot ${className}` : 'imessage-bubble-slot'}
     >
       {children}
     </div>
